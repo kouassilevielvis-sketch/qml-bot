@@ -3,13 +3,33 @@ import json
 import asyncio
 import websockets
 import urllib.request
-import time
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+# === FAUX SERVEUR WEB POUR RENDER ===
+# Render veut un port ouvert, sinon il coupe le bot.
+# Ce petit serveur dit juste "Bot is running" a Render.
+def start_fake_server():
+    port = int(os.environ.get("PORT", 10000))
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"Bot QML is running")
+        def log_message(self, *a):
+            pass
+    try:
+        HTTPServer(("0.0.0.0", port), H).serve_forever()
+    except Exception as e:
+        print(f"Fake server erreur: {e}")
+
+threading.Thread(target=start_fake_server, daemon=True).start()
+# === FIN FAUX SERVEUR ===
 
 DERIV_TOKEN = os.getenv("DERIV_TOKEN", "")
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
 
-# 2 adresses Deriv, si la 1ere est bloquee on essaie la 2eme
 URLS = [
     "wss://ws.binaryws.com/websockets/v3?app_id=1089",
     "wss://ws.derivws.com/websockets/v3?app_id=1089",
@@ -48,7 +68,6 @@ async def run_bot():
                 ) as ws:
                     print("Connecte a Deriv !")
 
-                    # Autorisation Deriv
                     await ws.send(json.dumps({"authorize": DERIV_TOKEN}))
                     auth = json.loads(await ws.recv())
                     print(f"Auth reponse: {auth}")
@@ -60,7 +79,6 @@ async def run_bot():
 
                     send_telegram("✅ Connecte a Deriv avec succes ! Bot en attente de signaux...")
 
-                    # Demande les ticks R_100
                     await ws.send(json.dumps({"ticks": SYMBOL}))
 
                     async for msg in ws:
@@ -71,7 +89,6 @@ async def run_bot():
                             if len(prices) > 20:
                                 prices.pop(0)
 
-                            # Strategie simple : si prix monte 5 fois de suite = signal
                             if len(prices) >= 6:
                                 last_6 = prices[-6:]
                                 if all(last_6[i] < last_6[i+1] for i in range(5)):
@@ -83,7 +100,6 @@ async def run_bot():
 
             except Exception as e:
                 print(f"Echec connexion {uri}: {e}")
-                # On essaie l'autre URL
                 continue
 
         print("Toutes les connexions ont echoue, nouvelle tentative dans 15s...")
